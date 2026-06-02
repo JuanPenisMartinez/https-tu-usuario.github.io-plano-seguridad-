@@ -1,0 +1,893 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Sistema de Videovigilancia — TFG</title>
+<link href="https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Rajdhani:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #070b12;
+    --bg2: #0d1420;
+    --bg3: #111c2e;
+    --panel: #0a1628;
+    --border: #1a3a5c;
+    --border-glow: #2a6aad;
+    --cam-fixed: #2a8fff;
+    --cam-ptz: #ff6a2a;
+    --pir: #3fc96d;
+    --cm: #f5a623;
+    --rfid: #a78bfa;
+    --drv: #f472b6;
+    --sirena: #ef4444;
+    --text: #c8dff5;
+    --text-dim: #4a6a8a;
+    --text-bright: #e8f4ff;
+    --accent: #2a8fff;
+    --scanline: rgba(42,143,255,0.03);
+  }
+
+  * { margin:0; padding:0; box-sizing:border-box; }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: 'Rajdhani', sans-serif;
+    min-height: 100vh;
+    overflow-x: hidden;
+  }
+
+  /* scanlines overlay */
+  body::after {
+    content:'';
+    position:fixed; inset:0;
+    background: repeating-linear-gradient(0deg, transparent, transparent 2px, var(--scanline) 2px, var(--scanline) 4px);
+    pointer-events:none; z-index:9999;
+  }
+
+  /* ─── HEADER ─── */
+  header {
+    display:flex; align-items:center; justify-content:space-between;
+    padding: 12px 24px;
+    background: var(--panel);
+    border-bottom: 1px solid var(--border);
+    position: sticky; top:0; z-index:100;
+  }
+  .logo {
+    font-family: 'Share Tech Mono', monospace;
+    font-size: 13px; color: var(--accent);
+    display:flex; align-items:center; gap:10px;
+  }
+  .logo .dot { width:8px; height:8px; border-radius:50%; background:var(--accent); animation: blink 1.4s infinite; }
+  .title-main { font-size:22px; font-weight:700; letter-spacing:2px; color:var(--text-bright); text-transform:uppercase; }
+  .title-sub { font-size:11px; font-family:'Share Tech Mono',monospace; color:var(--text-dim); letter-spacing:3px; }
+  .status-bar {
+    font-family:'Share Tech Mono',monospace; font-size:11px; color:var(--text-dim);
+    display:flex; flex-direction:column; align-items:flex-end; gap:3px;
+  }
+  .status-online { color:#3fc96d; }
+
+  @keyframes blink { 0%,100%{opacity:1} 50%{opacity:0.2} }
+
+  /* ─── LAYOUT ─── */
+  .app { display:flex; height: calc(100vh - 57px); }
+
+  /* ─── FLOOR PLAN AREA ─── */
+  .map-area {
+    flex:1; padding:20px; overflow:auto;
+    display:flex; flex-direction:column; gap:16px;
+    position:relative;
+  }
+
+  .floor-label {
+    font-family:'Share Tech Mono',monospace; font-size:11px;
+    color:var(--accent); letter-spacing:3px; text-transform:uppercase;
+    padding: 4px 10px;
+    border-left: 3px solid var(--accent);
+    margin-bottom:2px;
+  }
+
+  .floor-wrapper { position:relative; }
+
+  svg.floor {
+    width:100%; max-width:820px;
+    display:block;
+    filter: drop-shadow(0 0 20px rgba(42,143,255,0.08));
+  }
+
+  /* rooms */
+  .room { fill: var(--bg3); stroke: var(--border); stroke-width:1; transition: fill 0.2s; }
+  .room-restricted { fill: #0a1e35; stroke: #1a4a7a; stroke-width:1.5; }
+  .room-corridor { fill: #0b1520; stroke: var(--border); stroke-width:0.5; }
+  .room-label { fill: var(--text); font-family:'Rajdhani',sans-serif; font-weight:600; font-size:13px; text-anchor:middle; dominant-baseline:central; pointer-events:none; }
+  .room-sublabel { fill: var(--text-dim); font-family:'Share Tech Mono',monospace; font-size:9px; text-anchor:middle; dominant-baseline:central; pointer-events:none; }
+
+  /* ─── CAMERA DOTS ─── */
+  .cam-dot {
+    cursor:pointer;
+    transition: all 0.2s;
+  }
+  .cam-dot circle.ring {
+    fill:none; stroke-width:1.5;
+    animation: pulse-ring 2s infinite;
+  }
+  .cam-dot circle.core { transition: r 0.15s; }
+  .cam-dot:hover circle.core { r:8; }
+  .cam-dot:hover circle.ring { stroke-width:2.5; }
+  .cam-dot.active circle.core { r:9; }
+  .cam-dot.active circle.ring { stroke-width:3; animation: none; }
+
+  /* colours */
+  .cam-fixed circle { fill: var(--cam-fixed); stroke: var(--cam-fixed); }
+  .cam-fixed circle.core { fill: var(--cam-fixed); }
+  .cam-ptz circle { fill: var(--cam-ptz); stroke: var(--cam-ptz); }
+  .cam-ptz circle.core { fill: var(--cam-ptz); }
+
+  @keyframes pulse-ring {
+    0%   { r:10; opacity:0.7; }
+    70%  { r:18; opacity:0; }
+    100% { r:10; opacity:0; }
+  }
+
+  /* other sensor dots */
+  .sensor-dot { pointer-events:none; }
+
+  /* camera label */
+  .cam-tag {
+    fill: var(--bg); font-family:'Share Tech Mono',monospace; font-size:9px;
+    pointer-events:none;
+  }
+
+  /* ─── SIDE PANEL ─── */
+  .side-panel {
+    width: 340px; min-width:300px;
+    background: var(--panel);
+    border-left: 1px solid var(--border);
+    display:flex; flex-direction:column;
+    overflow:hidden;
+  }
+
+  .panel-header {
+    padding:14px 18px;
+    border-bottom:1px solid var(--border);
+    font-family:'Share Tech Mono',monospace; font-size:11px;
+    color:var(--text-dim); letter-spacing:2px;
+    display:flex; align-items:center; gap:8px;
+  }
+
+  /* camera feed */
+  .cam-feed {
+    position:relative;
+    background:#000;
+    aspect-ratio:16/9;
+    overflow:hidden;
+    border-bottom: 1px solid var(--border);
+  }
+  .cam-feed canvas {
+    width:100%; height:100%; display:block;
+  }
+  .feed-overlay {
+    position:absolute; inset:0; pointer-events:none;
+    display:flex; flex-direction:column; justify-content:space-between;
+    padding:8px;
+  }
+  .feed-top {
+    display:flex; justify-content:space-between; align-items:flex-start;
+  }
+  .feed-cam-id {
+    font-family:'Share Tech Mono',monospace; font-size:10px;
+    color:#fff; background:rgba(0,0,0,0.6); padding:2px 6px; border-radius:2px;
+  }
+  .feed-rec {
+    display:flex; align-items:center; gap:4px;
+    font-family:'Share Tech Mono',monospace; font-size:10px; color:#fff;
+    background:rgba(220,40,40,0.7); padding:2px 6px; border-radius:2px;
+  }
+  .rec-dot { width:6px; height:6px; border-radius:50%; background:#fff; animation:blink 1s infinite; }
+  .feed-bottom {
+    display:flex; justify-content:space-between; align-items:flex-end;
+  }
+  .feed-timestamp {
+    font-family:'Share Tech Mono',monospace; font-size:9px;
+    color:rgba(255,255,255,0.7); background:rgba(0,0,0,0.5); padding:2px 5px; border-radius:2px;
+  }
+  .feed-motion {
+    font-family:'Share Tech Mono',monospace; font-size:9px;
+    background:rgba(60,201,109,0.15); color:#3fc96d; padding:2px 6px; border-radius:2px;
+    border:1px solid #3fc96d;
+    opacity:0; transition:opacity 0.3s;
+  }
+  .feed-motion.visible { opacity:1; }
+
+  /* cam info */
+  .cam-info { padding:16px 18px; flex:1; overflow-y:auto; }
+  .cam-info h2 {
+    font-size:20px; font-weight:700; color:var(--text-bright);
+    letter-spacing:1px; margin-bottom:2px;
+  }
+  .cam-info .cam-type-badge {
+    display:inline-block;
+    font-family:'Share Tech Mono',monospace; font-size:10px; letter-spacing:1px;
+    padding:2px 8px; border-radius:2px; margin-bottom:12px;
+  }
+  .badge-fixed { background:rgba(42,143,255,0.15); color:var(--cam-fixed); border:1px solid var(--cam-fixed); }
+  .badge-ptz   { background:rgba(255,106,42,0.15); color:var(--cam-ptz); border:1px solid var(--cam-ptz); }
+
+  .info-row {
+    display:flex; justify-content:space-between; align-items:center;
+    padding:7px 0; border-bottom:1px solid var(--border);
+    font-size:14px;
+  }
+  .info-row:last-child { border-bottom:none; }
+  .info-label { color:var(--text-dim); font-size:12px; letter-spacing:1px; text-transform:uppercase; }
+  .info-val { color:var(--text-bright); font-weight:600; }
+
+  .justif-block {
+    margin-top:14px; padding:12px;
+    background:rgba(42,143,255,0.06);
+    border:1px solid rgba(42,143,255,0.2);
+    border-radius:4px;
+    font-size:13px; line-height:1.6; color:var(--text);
+  }
+  .justif-block strong { color:var(--accent); }
+
+  /* empty state */
+  .empty-state {
+    flex:1; display:flex; flex-direction:column; align-items:center; justify-content:center;
+    gap:12px; padding:30px; text-align:center;
+    color:var(--text-dim);
+    font-family:'Share Tech Mono',monospace; font-size:12px; letter-spacing:1px;
+  }
+  .empty-icon { font-size:40px; opacity:0.3; }
+
+  /* legend */
+  .legend {
+    padding:12px 18px;
+    border-top:1px solid var(--border);
+    display:flex; flex-wrap:wrap; gap:10px;
+  }
+  .legend-item {
+    display:flex; align-items:center; gap:5px;
+    font-size:11px; color:var(--text-dim);
+    font-family:'Share Tech Mono',monospace;
+  }
+  .legend-dot { width:9px; height:9px; border-radius:50%; flex-shrink:0; }
+
+  /* ─── NOISE TEXTURE ─── */
+  .noise { filter: url(#noise); }
+</style>
+</head>
+<body>
+
+<header>
+  <div>
+    <div class="logo"><span class="dot"></span> SISTEMA ACTIVO</div>
+    <div class="title-main">Centro de Control CCTV</div>
+    <div class="title-sub">TFG · VIDEOVIGILANCIA VDR/NAS</div>
+  </div>
+  <div class="status-bar">
+    <span class="status-online">● 12 CÁMARAS EN LÍNEA</span>
+    <span id="clock" style="font-family:'Share Tech Mono',monospace;font-size:11px;"></span>
+    <span>GRABACIÓN CONTINUA · NAS ACTIVO</span>
+  </div>
+</header>
+
+<div class="app">
+  <div class="map-area">
+
+    <!-- PLANTA BAJA -->
+    <div class="floor-label">▸ PLANTA BAJA</div>
+    <div class="floor-wrapper">
+    <svg class="floor" viewBox="0 0 820 400" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <filter id="glow-b"><feGaussianBlur stdDeviation="3" result="blur"/><feComposite in="SourceGraphic" in2="blur" operator="over"/></filter>
+        <filter id="glow-o"><feGaussianBlur stdDeviation="3" result="blur"/><feComposite in="SourceGraphic" in2="blur" operator="over"/></filter>
+      </defs>
+
+      <!-- Rooms -->
+      <rect class="room" x="10" y="10" width="160" height="115"/>
+      <text class="room-label" x="90" y="60">Recepción</text>
+      <text class="room-sublabel" x="90" y="78">Acceso público</text>
+
+      <rect class="room-corridor" x="170" y="10" width="215" height="48"/>
+      <text class="room-sublabel" x="277" y="35">PASILLO PRINCIPAL</text>
+
+      <rect class="room" x="170" y="58" width="100" height="105"/>
+      <text class="room-label" x="220" y="108">Aula 1</text>
+
+      <rect class="room" x="270" y="58" width="115" height="105"/>
+      <text class="room-label" x="327" y="108">Aula 2</text>
+
+      <rect class="room" x="385" y="10" width="140" height="153"/>
+      <text class="room-label" x="455" y="80">Despachos</text>
+      <text class="room-sublabel" x="455" y="98">Administración</text>
+
+      <rect class="room" x="525" y="10" width="285" height="153"/>
+      <text class="room-label" x="667" y="80">Biblioteca / Estudio</text>
+
+      <rect class="room" x="10" y="125" width="80" height="90"/>
+      <text class="room-label" x="50" y="162">Esc.</text>
+      <text class="room-sublabel" x="50" y="178">+ Asc.</text>
+
+      <rect class="room-restricted" x="90" y="125" width="195" height="100"/>
+      <text class="room-label" x="187" y="162" style="fill:#7ac4ff">Sala Servidores</text>
+      <text class="room-sublabel" x="187" y="180" style="fill:#4a8abf">VDR · NAS · SWITCH · ZONA RESTRINGIDA</text>
+
+      <rect class="room" x="285" y="163" width="245" height="100"/>
+      <text class="room-label" x="407" y="213">Cafetería</text>
+
+      <rect class="room" x="525" y="163" width="285" height="100"/>
+      <text class="room-label" x="667" y="213">Almacén PB</text>
+
+      <rect class="room-corridor" x="10" y="263" width="800" height="50"/>
+      <text class="room-sublabel" x="410" y="290">PASILLO POSTERIOR / SALIDA TRASERA</text>
+
+      <rect class="room" x="10" y="313" width="385" height="75"/>
+      <text class="room-label" x="202" y="350">Aula 3</text>
+
+      <rect class="room" x="395" y="313" width="415" height="75"/>
+      <text class="room-label" x="602" y="350">Aula 4</text>
+
+      <!-- ── CAMERAS PB ── -->
+      <!-- CAM-F01 entrada principal -->
+      <g class="cam-dot cam-fixed" data-cam="F01" onclick="selectCam(this)">
+        <circle class="ring" cx="90" cy="10" r="12"/>
+        <circle class="core" cx="90" cy="10" r="6" filter="url(#glow-b)"/>
+        <text class="cam-tag" x="100" y="8" dy="0.35em">F01</text>
+      </g>
+
+      <!-- CAM-F02 recepción interior -->
+      <g class="cam-dot cam-fixed" data-cam="F02" onclick="selectCam(this)">
+        <circle class="ring" cx="18" cy="60" r="12"/>
+        <circle class="core" cx="18" cy="60" r="6" filter="url(#glow-b)"/>
+        <text class="cam-tag" x="28" y="58" dy="0.35em">F02</text>
+      </g>
+
+      <!-- CAM-PTZ01 pasillo central -->
+      <g class="cam-dot cam-ptz" data-cam="PTZ01" onclick="selectCam(this)">
+        <circle class="ring" cx="277" cy="34" r="14"/>
+        <circle class="core" cx="277" cy="34" r="8" filter="url(#glow-o)"/>
+        <text class="cam-tag" x="290" y="32" dy="0.35em" style="fill:#fff">PTZ01</text>
+      </g>
+
+      <!-- CAM-F03 sala servidores -->
+      <g class="cam-dot cam-fixed" data-cam="F03" onclick="selectCam(this)">
+        <circle class="ring" cx="90" cy="130" r="12"/>
+        <circle class="core" cx="90" cy="130" r="6" filter="url(#glow-b)"/>
+        <text class="cam-tag" x="100" y="128" dy="0.35em">F03</text>
+      </g>
+
+      <!-- CAM-F04 escaleras -->
+      <g class="cam-dot cam-fixed" data-cam="F04" onclick="selectCam(this)">
+        <circle class="ring" cx="16" cy="130" r="12"/>
+        <circle class="core" cx="16" cy="130" r="6" filter="url(#glow-b)"/>
+        <text class="cam-tag" x="26" y="128" dy="0.35em">F04</text>
+      </g>
+
+      <!-- CAM-PTZ02 fachada exterior -->
+      <g class="cam-dot cam-ptz" data-cam="PTZ02" onclick="selectCam(this)">
+        <circle class="ring" cx="810" cy="80" r="14"/>
+        <circle class="core" cx="810" cy="80" r="8" filter="url(#glow-o)"/>
+        <text class="cam-tag" x="788" y="78" dy="0.35em" style="fill:#fff;text-anchor:end">PTZ02</text>
+      </g>
+
+      <!-- CAM-F05 pasillo posterior PB -->
+      <g class="cam-dot cam-fixed" data-cam="F05" onclick="selectCam(this)">
+        <circle class="ring" cx="500" cy="263" r="12"/>
+        <circle class="core" cx="500" cy="263" r="6" filter="url(#glow-b)"/>
+        <text class="cam-tag" x="510" y="261" dy="0.35em">F05</text>
+      </g>
+
+      <!-- Sensor markers (non-interactive, decorative) -->
+      <!-- PIR -->
+      <rect class="sensor-dot" x="155" y="14" width="10" height="10" rx="2" fill="#3fc96d" opacity="0.8"/>
+      <rect class="sensor-dot" x="265" y="62" width="10" height="10" rx="2" fill="#3fc96d" opacity="0.8"/>
+      <rect class="sensor-dot" x="145" y="148" width="10" height="10" rx="2" fill="#3fc96d" opacity="0.8"/>
+      <rect class="sensor-dot" x="620" y="167" width="10" height="10" rx="2" fill="#3fc96d" opacity="0.8"/>
+      <rect class="sensor-dot" x="320" y="317" width="10" height="10" rx="2" fill="#3fc96d" opacity="0.8"/>
+      <!-- CM -->
+      <rect class="sensor-dot" x="80" y="9" width="9" height="5" rx="1" fill="#f5a623" opacity="0.9"/>
+      <rect class="sensor-dot" x="88" y="124" width="5" height="9" rx="1" fill="#f5a623" opacity="0.9"/>
+      <rect class="sensor-dot" x="330" y="259" width="9" height="5" rx="1" fill="#f5a623" opacity="0.9"/>
+      <!-- RFID -->
+      <rect class="sensor-dot" x="9" y="16" width="6" height="10" rx="2" fill="#a78bfa" opacity="0.9"/>
+      <rect class="sensor-dot" x="9" y="140" width="6" height="10" rx="2" fill="#a78bfa" opacity="0.9"/>
+      <!-- DRV rotura cristal cafetería -->
+      <rect class="sensor-dot" x="287" y="162" width="11" height="8" rx="2" fill="#f472b6" opacity="0.9"/>
+      <!-- Sirena PB -->
+      <polygon class="sensor-dot" points="400,267 407,278 393,278" fill="#ef4444" opacity="0.9"/>
+    </svg>
+    </div>
+
+    <!-- PLANTA PRIMERA -->
+    <div class="floor-label" style="margin-top:8px;">▸ PLANTA PRIMERA</div>
+    <div class="floor-wrapper">
+    <svg class="floor" viewBox="0 0 820 380" xmlns="http://www.w3.org/2000/svg">
+
+      <!-- Rooms -->
+      <rect class="room-corridor" x="10" y="10" width="800" height="48"/>
+      <text class="room-sublabel" x="410" y="35">PASILLO PRINCIPAL PLANTA 1</text>
+
+      <rect class="room" x="10" y="58" width="150" height="110"/>
+      <text class="room-label" x="85" y="110">Sala</text>
+      <text class="room-label" x="85" y="128">Reuniones</text>
+
+      <rect class="room-restricted" x="160" y="58" width="170" height="110"/>
+      <text class="room-label" x="245" y="103" style="fill:#7ac4ff">Lab. Informática</text>
+      <text class="room-sublabel" x="245" y="121" style="fill:#4a8abf">ACCESO CONTROLADO</text>
+
+      <rect class="room" x="330" y="58" width="200" height="110"/>
+      <text class="room-label" x="430" y="113">Lab. Electrónica</text>
+
+      <rect class="room" x="530" y="58" width="280" height="110"/>
+      <text class="room-label" x="670" y="113">Despachos Profesores</text>
+
+      <rect class="room-restricted" x="10" y="168" width="150" height="100"/>
+      <text class="room-label" x="85" y="210" style="fill:#7ac4ff">Cuarto</text>
+      <text class="room-label" x="85" y="228" style="fill:#7ac4ff">Técnico</text>
+      <text class="room-sublabel" x="85" y="246" style="fill:#4a8abf">SAI · SWITCH</text>
+
+      <rect class="room" x="160" y="168" width="100" height="100"/>
+      <text class="room-label" x="210" y="218">Aseos</text>
+
+      <rect class="room-corridor" x="10" y="268" width="800" height="48"/>
+      <text class="room-sublabel" x="410" y="293">PASILLO POSTERIOR PLANTA 1</text>
+
+      <rect class="room" x="10" y="316" width="370" height="54"/>
+      <text class="room-label" x="195" y="345">Aula Magna · Aforo 200 personas</text>
+
+      <rect class="room" x="380" y="316" width="430" height="54"/>
+      <text class="room-label" x="595" y="345">Almacén / Archivo</text>
+
+      <!-- ── CAMERAS PF ── -->
+      <!-- CAM-PTZ03 pasillo PF -->
+      <g class="cam-dot cam-ptz" data-cam="PTZ03" onclick="selectCam(this)">
+        <circle class="ring" cx="410" cy="34" r="14"/>
+        <circle class="core" cx="410" cy="34" r="8" filter="url(#glow-o)"/>
+        <text class="cam-tag" x="423" y="32" dy="0.35em" style="fill:#fff">PTZ03</text>
+      </g>
+
+      <!-- CAM-F06 pasillo izq PF -->
+      <g class="cam-dot cam-fixed" data-cam="F06" onclick="selectCam(this)">
+        <circle class="ring" cx="50" cy="34" r="12"/>
+        <circle class="core" cx="50" cy="34" r="6" filter="url(#glow-b)"/>
+        <text class="cam-tag" x="62" y="32" dy="0.35em">F06</text>
+      </g>
+
+      <!-- CAM-F07 lab informática -->
+      <g class="cam-dot cam-fixed" data-cam="F07" onclick="selectCam(this)">
+        <circle class="ring" cx="163" cy="65" r="12"/>
+        <circle class="core" cx="163" cy="65" r="6" filter="url(#glow-b)"/>
+        <text class="cam-tag" x="175" y="63" dy="0.35em">F07</text>
+      </g>
+
+      <!-- CAM-F08 cuarto técnico -->
+      <g class="cam-dot cam-fixed" data-cam="F08" onclick="selectCam(this)">
+        <circle class="ring" cx="16" cy="175" r="12"/>
+        <circle class="core" cx="16" cy="175" r="6" filter="url(#glow-b)"/>
+        <text class="cam-tag" x="28" y="173" dy="0.35em">F08</text>
+      </g>
+
+      <!-- CAM-F09 aula magna -->
+      <g class="cam-dot cam-fixed" data-cam="F09" onclick="selectCam(this)">
+        <circle class="ring" cx="16" cy="322" r="12"/>
+        <circle class="core" cx="16" cy="322" r="6" filter="url(#glow-b)"/>
+        <text class="cam-tag" x="28" y="320" dy="0.35em">F09</text>
+      </g>
+
+      <!-- CAM-F10 almacén PF -->
+      <g class="cam-dot cam-fixed" data-cam="F10" onclick="selectCam(this)">
+        <circle class="ring" cx="806" cy="322" r="12"/>
+        <circle class="core" cx="806" cy="322" r="6" filter="url(#glow-b)"/>
+        <text class="cam-tag" x="783" y="320" dy="0.35em" style="text-anchor:end">F10</text>
+      </g>
+
+      <!-- CAM-F11 pasillo posterior PF -->
+      <g class="cam-dot cam-fixed" data-cam="F11" onclick="selectCam(this)">
+        <circle class="ring" cx="640" cy="268" r="12"/>
+        <circle class="core" cx="640" cy="268" r="6" filter="url(#glow-b)"/>
+        <text class="cam-tag" x="652" y="266" dy="0.35em">F11</text>
+      </g>
+
+      <!-- Sensor markers decorativos PF -->
+      <rect class="sensor-dot" x="200" y="14" width="10" height="10" rx="2" fill="#3fc96d" opacity="0.8"/>
+      <rect class="sensor-dot" x="305" y="70" width="10" height="10" rx="2" fill="#3fc96d" opacity="0.8"/>
+      <rect class="sensor-dot" x="115" y="185" width="10" height="10" rx="2" fill="#3fc96d" opacity="0.8"/>
+      <rect class="sensor-dot" x="200" y="325" width="10" height="10" rx="2" fill="#3fc96d" opacity="0.8"/>
+      <rect class="sensor-dot" x="550" y="325" width="10" height="10" rx="2" fill="#3fc96d" opacity="0.8"/>
+      <!-- CM -->
+      <rect class="sensor-dot" x="158" y="72" width="5" height="9" rx="1" fill="#f5a623" opacity="0.9"/>
+      <rect class="sensor-dot" x="8" y="180" width="5" height="9" rx="1" fill="#f5a623" opacity="0.9"/>
+      <rect class="sensor-dot" x="378" y="318" width="9" height="5" rx="1" fill="#f5a623" opacity="0.9"/>
+      <!-- RFID/BIO -->
+      <rect class="sensor-dot" x="158" y="60" width="6" height="10" rx="2" fill="#a78bfa" opacity="0.9"/>
+      <rect class="sensor-dot" x="8" y="168" width="6" height="10" rx="2" fill="#a78bfa" opacity="0.9"/>
+      <!-- DRV -->
+      <rect class="sensor-dot" x="330" y="60" width="11" height="8" rx="2" fill="#f472b6" opacity="0.9"/>
+      <!-- Sirena PF -->
+      <polygon class="sensor-dot" points="500,272 507,283 493,283" fill="#ef4444" opacity="0.9"/>
+    </svg>
+    </div>
+
+  </div><!-- /map-area -->
+
+  <!-- SIDE PANEL -->
+  <div class="side-panel">
+    <div class="panel-header">
+      <span>📹</span> VISOR DE CÁMARA
+    </div>
+
+    <div id="feed-wrapper" style="display:none;">
+      <div class="cam-feed">
+        <canvas id="feedCanvas" width="640" height="360"></canvas>
+        <div class="feed-overlay">
+          <div class="feed-top">
+            <span class="feed-cam-id" id="feed-id">CAM-F01</span>
+            <span class="feed-rec"><span class="rec-dot"></span> REC</span>
+          </div>
+          <div class="feed-bottom">
+            <span class="feed-timestamp" id="feed-ts">00:00:00</span>
+            <span class="feed-motion" id="feed-motion">MOVIMIENTO</span>
+          </div>
+        </div>
+      </div>
+      <div class="cam-info" id="cam-info"></div>
+    </div>
+
+    <div class="empty-state" id="empty-state">
+      <div class="empty-icon">⬡</div>
+      <span>SELECCIONA UNA CÁMARA</span>
+      <span style="opacity:0.5;font-size:10px;">HAZ CLIC SOBRE CUALQUIER</span>
+      <span style="opacity:0.5;font-size:10px;">PUNTO DEL PLANO</span>
+    </div>
+
+    <div class="legend">
+      <div class="legend-item"><div class="legend-dot" style="background:var(--cam-fixed)"></div>Cámara fija</div>
+      <div class="legend-item"><div class="legend-dot" style="background:var(--cam-ptz)"></div>Cámara PTZ</div>
+      <div class="legend-item"><div class="legend-dot" style="background:var(--pir)"></div>Sensor PIR</div>
+      <div class="legend-item"><div class="legend-dot" style="background:var(--cm)"></div>Cont. magnético</div>
+      <div class="legend-item"><div class="legend-dot" style="background:var(--rfid)"></div>RFID/Bio</div>
+      <div class="legend-item"><div class="legend-dot" style="background:var(--drv)"></div>Rot. cristal</div>
+      <div class="legend-item"><div class="legend-dot" style="background:var(--sirena)"></div>Sirena</div>
+    </div>
+  </div>
+</div>
+
+<script>
+// ── Camera database ──
+const CAMS = {
+  'F01': {
+    name: 'CAM-F01',
+    ubicacion: 'Entrada principal — Planta baja',
+    tipo: 'Fija IP',
+    resolucion: '4 MP · 2560×1440',
+    angulo: '98° horizontal',
+    protocolo: 'ONVIF · H.265',
+    zona: 'Exterior/Acceso',
+    justificacion: 'Cubre el acceso principal del edificio, punto de mayor flujo de personas. Registra la imagen de cada persona en el momento de entrada o salida, siendo fundamental para identificar a cualquier individuo implicado en un incidente posterior.',
+    color: '#2a8fff'
+  },
+  'F02': {
+    name: 'CAM-F02',
+    ubicacion: 'Interior recepción — Planta baja',
+    tipo: 'Fija IP',
+    resolucion: '4 MP · 2560×1440',
+    angulo: '90° horizontal',
+    protocolo: 'ONVIF · H.265',
+    zona: 'Recepción',
+    justificacion: 'La recepción es el filtro entre la zona pública y las áreas internas. Esta cámara registra los movimientos del personal y visitantes una vez han superado la entrada, capturando accesos no autorizados al interior.',
+    color: '#2a8fff'
+  },
+  'PTZ01': {
+    name: 'CAM-PTZ01',
+    ubicacion: 'Pasillo central — Planta baja',
+    tipo: 'PTZ — Pan·Tilt·Zoom',
+    resolucion: '4K · 3840×2160',
+    angulo: '360° pan / 180° tilt / x20 zoom',
+    protocolo: 'ONVIF · H.265',
+    zona: 'Pasillo principal',
+    justificacion: 'El pasillo central es la arteria principal de circulación. La PTZ permite al operador realizar seguimiento activo en tiempo real desde una única posición, siguiendo a un individuo desde que entra hasta que accede a cualquier sala.',
+    color: '#ff6a2a'
+  },
+  'F03': {
+    name: 'CAM-F03',
+    ubicacion: 'Sala de servidores — Planta baja',
+    tipo: 'Fija IP (gran angular)',
+    resolucion: '4 MP · 2560×1440',
+    angulo: '115° horizontal',
+    protocolo: 'ONVIF · H.265',
+    zona: 'Zona restringida',
+    justificacion: 'La sala aloja el VDR, NAS y switch principal: el activo más crítico de la instalación. Registra de forma continua cualquier acceso físico. Cualquier apertura de puerta queda doblemente documentada: por el lector biométrico y por esta cámara.',
+    color: '#2a8fff'
+  },
+  'F04': {
+    name: 'CAM-F04',
+    ubicacion: 'Escaleras / Ascensor — Planta baja',
+    tipo: 'Fija IP',
+    resolucion: '4 MP · 2560×1440',
+    angulo: '98° horizontal',
+    protocolo: 'ONVIF · H.265',
+    zona: 'Núcleo vertical',
+    justificacion: 'Las escaleras son el único punto de paso obligatorio entre plantas. Una sola cámara aquí permite cubrir la totalidad del flujo vertical y vincular, en caso de incidente, la presencia de una persona en una planta con el momento exacto de subida o bajada.',
+    color: '#2a8fff'
+  },
+  'PTZ02': {
+    name: 'CAM-PTZ02',
+    ubicacion: 'Fachada exterior — Perímetro',
+    tipo: 'PTZ exterior IP66',
+    resolucion: '4K · 3840×2160',
+    angulo: '360° pan / 90° tilt / x32 zoom',
+    protocolo: 'ONVIF · H.265',
+    zona: 'Exterior perimetral',
+    justificacion: 'Cubre la fachada principal, el aparcamiento y la zona de acceso exterior. Permite detectar comportamientos sospechosos antes de que la persona entre al edificio y registrar matrículas de vehículos. Primera línea del modelo de protección perimetral.',
+    color: '#ff6a2a'
+  },
+  'F05': {
+    name: 'CAM-F05',
+    ubicacion: 'Pasillo posterior — Planta baja',
+    tipo: 'Fija IP',
+    resolucion: '4 MP · 2560×1440',
+    angulo: '98° horizontal',
+    protocolo: 'ONVIF · H.265',
+    zona: 'Pasillo trasero',
+    justificacion: 'La salida trasera es un punto habitualmente menos vigilado y preferente para intrusos. Esta cámara cubre la puerta posterior y el pasillo que conecta todas las salas traseras, eliminando el punto ciego que supone la salida secundaria del edificio.',
+    color: '#2a8fff'
+  },
+  'PTZ03': {
+    name: 'CAM-PTZ03',
+    ubicacion: 'Pasillo principal — Planta primera',
+    tipo: 'PTZ — Pan·Tilt·Zoom',
+    resolucion: '4K · 3840×2160',
+    angulo: '360° pan / 180° tilt / x20 zoom',
+    protocolo: 'ONVIF · H.265',
+    zona: 'Pasillo PF',
+    justificacion: 'Arteria principal de circulación en planta primera. La capacidad de seguimiento dinámico es especialmente útil en esta planta por la presencia de laboratorios con acceso controlado, permitiendo verificar si alguien intenta acceder a zonas no autorizadas.',
+    color: '#ff6a2a'
+  },
+  'F06': {
+    name: 'CAM-F06',
+    ubicacion: 'Pasillo izquierdo — Planta primera',
+    tipo: 'Fija IP',
+    resolucion: '4 MP · 2560×1440',
+    angulo: '98° horizontal',
+    protocolo: 'ONVIF · H.265',
+    zona: 'Pasillo PF',
+    justificacion: 'Cubre el tramo izquierdo del pasillo de planta primera, controlando el acceso a la sala de reuniones y proporcionando cobertura complementaria a la PTZ03 en el extremo opuesto del corredor.',
+    color: '#2a8fff'
+  },
+  'F07': {
+    name: 'CAM-F07',
+    ubicacion: 'Lab. Informática — Planta primera',
+    tipo: 'Fija IP (gran angular)',
+    resolucion: '4 MP · 2560×1440',
+    angulo: '115° horizontal',
+    protocolo: 'ONVIF · H.265',
+    zona: 'Zona restringida',
+    justificacion: 'El laboratorio de informática es zona de acceso controlado con lector RFID. Esta cámara se ha orientado específicamente hacia su puerta de acceso para registrar a quien accede, complementando el registro del sistema de control de accesos.',
+    color: '#2a8fff'
+  },
+  'F08': {
+    name: 'CAM-F08',
+    ubicacion: 'Cuarto técnico — Planta primera',
+    tipo: 'Fija IP',
+    resolucion: '4 MP · 2560×1440',
+    angulo: '98° horizontal',
+    protocolo: 'ONVIF · H.265',
+    zona: 'Zona restringida',
+    justificacion: 'El cuarto técnico aloja el switch de planta y el SAI. Al igual que la sala de servidores en planta baja, cualquier acceso físico debe quedar documentado visualmente. Dispone también de control biométrico como segunda capa de seguridad.',
+    color: '#2a8fff'
+  },
+  'F09': {
+    name: 'CAM-F09',
+    ubicacion: 'Aula Magna — Planta primera',
+    tipo: 'Fija IP gran angular',
+    resolucion: '4 MP · 2560×1440',
+    angulo: '120° horizontal',
+    protocolo: 'ONVIF · H.265',
+    zona: 'Zona pública',
+    justificacion: 'El aula magna tiene aforo para 200 personas, siendo la sala de mayor concentración del edificio. Fuera de horario es también la zona de mayor dimensión y menor iluminación natural, condiciones que podrían aprovecharse para ocultamiento.',
+    color: '#2a8fff'
+  },
+  'F10': {
+    name: 'CAM-F10',
+    ubicacion: 'Almacén / Archivo — Planta primera',
+    tipo: 'Fija IP (IR nocturno)',
+    resolucion: '4 MP · 2560×1440',
+    angulo: '98° horizontal',
+    protocolo: 'ONVIF · H.265',
+    zona: 'Almacén',
+    justificacion: 'El almacén guarda equipamiento y documentación sensible. Al ser una zona poco transitada con escasa iluminación, se ha optado por una cámara con IR nocturno. El contacto magnético en la puerta activa el sistema ante cualquier apertura.',
+    color: '#2a8fff'
+  },
+  'F11': {
+    name: 'CAM-F11',
+    ubicacion: 'Pasillo posterior — Planta primera',
+    tipo: 'Fija IP',
+    resolucion: '4 MP · 2560×1440',
+    angulo: '98° horizontal',
+    protocolo: 'ONVIF · H.265',
+    zona: 'Pasillo trasero',
+    justificacion: 'Cubre el pasillo trasero de la planta primera y los accesos a las salas traseras. Misma lógica que la CAM-F05 en planta baja: elimina el punto ciego que suponen los accesos alejados de la recepción y de la vigilancia directa.',
+    color: '#2a8fff'
+  }
+};
+
+// ── Canvas animation ──
+const canvas = document.getElementById('feedCanvas');
+const ctx = canvas.getContext('2d');
+let animId = null;
+let currentCam = null;
+let motionTimer = null;
+let frameCount = 0;
+
+function drawFeed(cam) {
+  frameCount++;
+  ctx.clearRect(0,0,640,360);
+
+  const isPTZ = cam.tipo.includes('PTZ');
+  const isRestricted = cam.zona.includes('restringida') || cam.zona.includes('Restringida') || cam.zona === 'Almacén';
+  const isExterior = cam.zona.includes('Exterior') || cam.zona.includes('exterior');
+
+  // BG gradient
+  const isDark = isRestricted;
+  let g;
+  if (isExterior) {
+    g = ctx.createRadialGradient(320,180,30,320,180,320);
+    g.addColorStop(0,'#0e1e10'); g.addColorStop(1,'#030508');
+  } else if (isDark) {
+    g = ctx.createRadialGradient(320,180,30,320,180,320);
+    g.addColorStop(0,'#0a1628'); g.addColorStop(1,'#030810');
+  } else if (isPTZ) {
+    g = ctx.createRadialGradient(320,180,30,320,180,320);
+    g.addColorStop(0,'#0e1520'); g.addColorStop(1,'#020408');
+  } else {
+    g = ctx.createRadialGradient(320,180,30,320,180,320);
+    g.addColorStop(0,'#0d1825'); g.addColorStop(1,'#020508');
+  }
+  ctx.fillStyle = g;
+  ctx.fillRect(0,0,640,360);
+
+  // Grid lines (perspective floor/ceiling effect)
+  ctx.strokeStyle = 'rgba(42,143,255,0.07)';
+  ctx.lineWidth = 0.5;
+  for (let i=0;i<640;i+=40) { ctx.beginPath(); ctx.moveTo(i,0); ctx.lineTo(i,360); ctx.stroke(); }
+  for (let i=0;i<360;i+=40) { ctx.beginPath(); ctx.moveTo(0,i); ctx.lineTo(640,i); ctx.stroke(); }
+
+  // Perspective lines from vanishing point
+  const vx = 320 + Math.sin(frameCount*0.008)*30;
+  const vy = 180;
+  ctx.strokeStyle = 'rgba(42,143,255,0.04)';
+  ctx.lineWidth = 1;
+  for (let i=0;i<640;i+=80) {
+    ctx.beginPath(); ctx.moveTo(vx,vy); ctx.lineTo(i,360); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(vx,vy); ctx.lineTo(i,0); ctx.stroke();
+  }
+
+  // Room silhouette elements
+  const t = frameCount * 0.02;
+  ctx.strokeStyle = 'rgba(42,143,255,0.15)';
+  ctx.lineWidth = 1;
+  // Floor rectangle
+  ctx.strokeRect(80+Math.sin(t)*2, 200, 480-Math.sin(t)*4, 120);
+  // Ceiling
+  ctx.strokeRect(100, 40, 440, 80);
+  // Side walls
+  ctx.beginPath();
+  ctx.moveTo(80,200); ctx.lineTo(100,120);
+  ctx.moveTo(560,200); ctx.lineTo(540,120);
+  ctx.stroke();
+
+  // Floating particles (people silhouettes / noise)
+  ctx.fillStyle = 'rgba(42,143,255,0.4)';
+  for (let i=0;i<8;i++) {
+    const px = 100 + (i*80 + frameCount*0.3*(i%2?1:-1)*0.5) % 480;
+    const py = 220 + Math.sin(frameCount*0.05+i)*20;
+    const ps = 2 + Math.sin(frameCount*0.03+i)*1;
+    ctx.beginPath(); ctx.arc(px, py, ps, 0, Math.PI*2); ctx.fill();
+  }
+
+  // PTZ crosshair
+  if (isPTZ) {
+    const cx2 = 320 + Math.sin(frameCount*0.015)*60;
+    const cy2 = 180 + Math.cos(frameCount*0.012)*30;
+    ctx.strokeStyle = 'rgba(255,106,42,0.7)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(cx2, cy2, 20, 0, Math.PI*2); ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(cx2-30,cy2); ctx.lineTo(cx2-22,cy2);
+    ctx.moveTo(cx2+22,cy2); ctx.lineTo(cx2+30,cy2);
+    ctx.moveTo(cx2,cy2-30); ctx.lineTo(cx2,cy2-22);
+    ctx.moveTo(cx2,cy2+22); ctx.lineTo(cx2,cy2+30);
+    ctx.stroke();
+  }
+
+  // Noise grain
+  const imgData = ctx.getImageData(0,0,640,360);
+  const d = imgData.data;
+  for (let i=0;i<d.length;i+=4) {
+    const n = (Math.random()-0.5)*15;
+    d[i]+=n; d[i+1]+=n; d[i+2]+=n;
+  }
+  ctx.putImageData(imgData,0,0);
+
+  // Night vision green tint for restricted/dark zones
+  if (isDark || isRestricted) {
+    ctx.fillStyle = 'rgba(63,201,109,0.04)';
+    ctx.fillRect(0,0,640,360);
+  }
+
+  // Scan line
+  const scanY = (frameCount*2.5) % 380;
+  const scanG = ctx.createLinearGradient(0,scanY-8,0,scanY+8);
+  scanG.addColorStop(0,'rgba(42,143,255,0)');
+  scanG.addColorStop(0.5,'rgba(42,143,255,0.08)');
+  scanG.addColorStop(1,'rgba(42,143,255,0)');
+  ctx.fillStyle=scanG; ctx.fillRect(0,scanY-8,640,16);
+
+  animId = requestAnimationFrame(()=>drawFeed(cam));
+}
+
+// ── Clock ──
+function updateClock() {
+  const now = new Date();
+  document.getElementById('clock').textContent =
+    now.toLocaleTimeString('es-ES', {hour12:false});
+  document.getElementById('feed-ts').textContent =
+    now.toLocaleDateString('es-ES') + '  ' +
+    now.toLocaleTimeString('es-ES',{hour12:false});
+}
+setInterval(updateClock, 1000); updateClock();
+
+// ── Motion alerts ──
+function triggerMotion() {
+  const el = document.getElementById('feed-motion');
+  el.classList.add('visible');
+  clearTimeout(motionTimer);
+  motionTimer = setTimeout(()=>el.classList.remove('visible'), 2000);
+}
+setInterval(()=>{ if(currentCam && Math.random()<0.3) triggerMotion(); }, 3500);
+
+// ── Select camera ──
+let activeDot = null;
+
+function selectCam(el) {
+  const id = el.getAttribute('data-cam');
+  const cam = CAMS[id];
+  if (!cam) return;
+  currentCam = cam;
+
+  // highlight
+  if (activeDot) activeDot.classList.remove('active');
+  el.classList.add('active');
+  activeDot = el;
+
+  // show feed
+  document.getElementById('empty-state').style.display = 'none';
+  document.getElementById('feed-wrapper').style.display = 'block';
+  document.getElementById('feed-id').textContent = cam.name;
+
+  // cancel previous animation
+  if (animId) cancelAnimationFrame(animId);
+  drawFeed(cam);
+
+  // info panel
+  const isPTZ = cam.tipo.includes('PTZ');
+  document.getElementById('cam-info').innerHTML = `
+    <h2>${cam.name}</h2>
+    <span class="cam-type-badge ${isPTZ?'badge-ptz':'badge-fixed'}">${isPTZ?'PTZ':'FIJA IP'}</span>
+    <div class="info-row"><span class="info-label">Ubicación</span><span class="info-val">${cam.ubicacion}</span></div>
+    <div class="info-row"><span class="info-label">Resolución</span><span class="info-val">${cam.resolucion}</span></div>
+    <div class="info-row"><span class="info-label">Ángulo</span><span class="info-val">${cam.angulo}</span></div>
+    <div class="info-row"><span class="info-label">Protocolo</span><span class="info-val">${cam.protocolo}</span></div>
+    <div class="info-row"><span class="info-label">Zona</span><span class="info-val">${cam.zona}</span></div>
+    <div class="justif-block">
+      <strong>Justificación de ubicación:</strong><br>${cam.justificacion}
+    </div>
+  `;
+
+  triggerMotion();
+}
+</script>
+</body>
+</html>
